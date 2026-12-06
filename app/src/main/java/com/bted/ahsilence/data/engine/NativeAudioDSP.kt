@@ -160,6 +160,20 @@ class NativeAudioDSP : AudioEngine {
         }
     }
 
+    /** Start only after a successful scan; expose the actual native result. */
+    fun begin(frequency: Float, gain: Float, phase: Float): Boolean {
+        if (frequency <= 0f) return false
+        ensureEngineCreated()
+        nativeSetFrequency(nativeHandle, frequency)
+        nativeUpdateParameters(nativeHandle, gain, phase)
+        return nativeStart(nativeHandle)
+    }
+
+    fun isRunning(): Boolean = nativeHandle != 0L && nativeIsRunning(nativeHandle)
+    fun snapshot(): FloatArray? = if (nativeHandle != 0L) nativeSnapshot(nativeHandle) else null
+    private external fun nativeIsRunning(handle: Long): Boolean
+    private external fun nativeSnapshot(handle: Long): FloatArray?
+
     // --- JNI bridge -----------------------------------------------------
     private external fun nativeCreate(sampleRate: Int): Long
     private external fun nativeStart(handle: Long): Boolean

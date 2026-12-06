@@ -65,11 +65,12 @@ oboe::Result AncEngine::start() {
             mTargetFrequencyHz.load(std::memory_order_relaxed),
             static_cast<float>(mActualSampleRate));
 
-    mIsRunning.store(true, std::memory_order_relaxed);
+    mCaptured.store(0, std::memory_order_relaxed);
+    mIsRunning.store(true, std::memory_order_release);
     result = oboe::FullDuplexStream::start();
     if (result != oboe::Result::OK) {
         LOGE("Failed to start duplex streams: %s", oboe::convertToText(result));
-        mIsRunning.store(false, std::memory_order_relaxed);
+        stop();
         return result;
     }
 
@@ -79,7 +80,7 @@ oboe::Result AncEngine::start() {
 
 oboe::Result AncEngine::stop() {
     mIsRunning.store(false, std::memory_order_relaxed);
-    oboe::Result result = oboe::FullDuplexStream::stop();
+    oboe::Result result = (mOutputStream && mInputStream) ? oboe::FullDuplexStream::stop() : oboe::Result::OK;
     setOutputStream(nullptr);
     setInputStream(nullptr);
     if (mOutputStream) {
@@ -120,11 +121,13 @@ oboe::DataCallbackResult AncEngine::onBothStreamsReady(
 
     const int numFrames = std::min(numInputFrames, numOutputFrames);
 
+    const uint32_t first = mCaptured.load(std::memory_order_relaxed);
     for (int i = 0; i < numFrames; ++i) {
         // (1) The error mic hears both the residual ambient hum AND whatever
         // we just emitted -- on a single device, that acoustic coupling is
         // exactly the error signal FxLMS needs, not a bug to work around.
         const float error = in[i];
+        mHistory[(first + static_cast<uint32_t>(i)) % kHistorySize].store(error, std::memory_order_relaxed);
 
         // (2) Locally-synthesized reference: zero capture latency by
         // construction. phaseOffset lets the UI trim sit on top of whatever
@@ -138,7 +141,9 @@ oboe::DataCallbackResult AncEngine::onBothStreamsReady(
         // (3) Controller output -> anti-noise sample. Clamped as a safety
         // ceiling against transient divergence while (re)converging.
         float y = mAdaptiveFilter.computeOutput(referenceVector);
-        y = std::clamp(y, -1.0f, 1.0f);
+        // Conservative digital ceiling; still not a calibrated acoustic SPL limit.
+        const float limit = 0.25f * gain;
+        y = std::clamp(y, -limit, limit);
         out[i] = y;
 
         // (4) Filtered-X: push the REFERENCE (not y) through the secondary
@@ -152,6 +157,8 @@ oboe::DataCallbackResult AncEngine::onBothStreamsReady(
         mAdaptiveFilter.adapt(filteredReferenceVector, error);
     }
 
+    mCaptured.store(first + static_cast<uint32_t>(numFrames), std::memory_order_release);
+
     // Rare edge case (input/output burst sizes differ this callback): pad silence.
     for (int i = numFrames; i < numOutputFrames; ++i) {
         out[i] = 0.0f;
@@ -160,6 +167,18 @@ oboe::DataCallbackResult AncEngine::onBothStreamsReady(
     return mIsRunning.load(std::memory_order_relaxed)
                    ? oboe::DataCallbackResult::Continue
                    : oboe::DataCallbackResult::Stop;
+}
+
+bool AncEngine::copySnapshot(float *samples, int &sampleRate) const noexcept {
+    if (!isRunning()) return false;
+    const uint32_t end = mCaptured.load(std::memory_order_acquire);
+    if (end < kSnapshotSize) return false;
+    for (uint32_t i = 0; i < kSnapshotSize; ++i) {
+        samples[i] = mHistory[(end - kSnapshotSize + i) % kHistorySize].load(std::memory_order_relaxed);
+    }
+    if (mCaptured.load(std::memory_order_acquire) - end > kHistorySize - kSnapshotSize) return false;
+    sampleRate = mActualSampleRate;
+    return sampleRate > 0;
 }
 
 void AncEngine::onErrorAfterClose(oboe::AudioStream *stream, oboe::Result error) {

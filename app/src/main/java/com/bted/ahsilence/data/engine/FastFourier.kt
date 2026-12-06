@@ -46,6 +46,22 @@ class FastFourier(private val bufferSize: Int, private val sampleRate: Int) {
         return (peakIndex.toFloat() * sampleRate) / bufferSize
     }
 
+    /** One-sided, Hann-windowed spectral power, relative to full scale. */
+    fun spectralPower(pcmData: ShortArray): FloatArray {
+        require(pcmData.size == bufferSize)
+        val mean = pcmData.average()
+        for (i in 0 until bufferSize) {
+            val window = 0.5 - 0.5 * cos(2.0 * PI * i / (bufferSize - 1))
+            real[i] = ((pcmData[i] - mean) / 32768.0 * window).toFloat()
+            imag[i] = 0f
+        }
+        computeFFT()
+        val scale = 2.0 / (bufferSize.toDouble() * bufferSize * 0.375)
+        return FloatArray(bufferSize / 2) { i ->
+            ((real[i].toDouble() * real[i] + imag[i].toDouble() * imag[i]) * scale).toFloat()
+        }
+    }
+
     private fun computeFFT() {
         val n = bufferSize
 

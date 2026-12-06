@@ -60,4 +60,25 @@ Java_com_bted_ahsilence_data_engine_NativeAudioDSP_nativeDestroy(
     delete toEngine(handle);
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_bted_ahsilence_data_engine_NativeAudioDSP_nativeIsRunning(
+        JNIEnv *, jobject, jlong handle) {
+    AncEngine *engine = toEngine(handle);
+    return engine && engine->isRunning() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_bted_ahsilence_data_engine_NativeAudioDSP_nativeSnapshot(
+        JNIEnv *env, jobject, jlong handle) {
+    AncEngine *engine = toEngine(handle);
+    if (!engine) return nullptr;
+    std::array<float, AncEngine::kSnapshotSize + 1> data{};
+    int rate = 0;
+    if (!engine->copySnapshot(data.data() + 1, rate)) return nullptr;
+    data[0] = static_cast<float>(rate);
+    auto result = env->NewFloatArray(static_cast<jsize>(data.size()));
+    if (result) env->SetFloatArrayRegion(result, 0, static_cast<jsize>(data.size()), data.data());
+    return result;
+}
+
 } // extern "C"

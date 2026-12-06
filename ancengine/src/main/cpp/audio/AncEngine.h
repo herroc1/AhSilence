@@ -43,6 +43,10 @@ public:
     /// UI-thread entry point: gain [0-100]% and phase trim [degrees]. Atomic, lock-free.
     void updateParameters(float gainPercent, float phaseDegrees) noexcept;
 
+    static constexpr int kSnapshotSize = 8192;
+    bool isRunning() const noexcept { return mIsRunning.load(std::memory_order_acquire); }
+    bool copySnapshot(float *samples, int &sampleRate) const noexcept;
+
     // --- oboe::FullDuplexStream -----------------------------------------
     oboe::DataCallbackResult onBothStreamsReady(
             const void *inputData, int numInputFrames,
@@ -70,6 +74,9 @@ private:
     std::atomic<float> mPhaseOffsetRad{0.0f};
     std::atomic<float> mTargetFrequencyHz{0.0f};
     std::atomic<bool> mIsRunning{false};
+    static constexpr uint32_t kHistorySize = 32768;
+    std::array<std::atomic<float>, kHistorySize> mHistory{};
+    std::atomic<uint32_t> mCaptured{0};
 };
 
 } // namespace anc::audio

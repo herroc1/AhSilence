@@ -1,249 +1,111 @@
 package com.bted.ahsilence.ui.screen
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.bted.ahsilence.R
-import com.bted.ahsilence.domain.model.AcousticState
-import com.bted.ahsilence.ui.component.CalibratorRing
-import com.bted.ahsilence.ui.component.GainSlider
+import com.bted.ahsilence.data.engine.NoiseAnalyzer
+import com.bted.ahsilence.data.engine.NoiseMode
+import com.bted.ahsilence.presentation.ControlState
+import com.bted.ahsilence.presentation.ControlViewModel
+import java.util.Locale
 
-// ==========================================
-// 1. THE UI CONTROLLER
-// ==========================================
+private fun number(v: Float) = String.format(Locale.US, "%.1f", v)
+private fun signed(v: Float) = String.format(Locale.US, "%+.1f", v)
 
 @Composable
-fun DashboardScreen(
-    state: AcousticState,
-    onPhaseChanged: (Float) -> Unit,
-    onAmplitudeChanged: (Float) -> Unit,
-    onTogglePower: () -> Unit
-) {
-    // Local UI State: Toggles between Friendly Mode and Technical Mode
-    var isProMode by remember { mutableStateOf(false) }
-
-    // Resolve theme colors from MaterialTheme (defined once in Color.kt / Theme.kt)
-    val bgOledBlack = MaterialTheme.colorScheme.background
-    val surfaceDark = MaterialTheme.colorScheme.surface
-    val gridBorder = MaterialTheme.colorScheme.surfaceVariant
-    val textMuted = MaterialTheme.colorScheme.onSurfaceVariant
-    val textActive = MaterialTheme.colorScheme.onBackground
-    val accentNeon = MaterialTheme.colorScheme.primary
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bgOledBlack)
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-
-        // --- TOP BAR: PRO TOGGLE ---
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { isProMode = !isProMode }
-                    .border(
-                        1.dp,
-                        if (isProMode) accentNeon.copy(alpha = 0.5f) else Color.Transparent,
-                        RoundedCornerShape(8.dp)
-                    )
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.pro_label),
-                    color = if (isProMode) accentNeon else textMuted,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // --- TOP SECTION: STATUS READOUT ---
+fun DashboardScreen(s: ControlState, vm: ControlViewModel, requestPermission: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val reading = if (s.active) s.live else s.baseline
+    val target = s.baseline?.frequency ?: 0f
+    Surface(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.Start
+            Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = if (state.isEmitting) {
-                    if (isProMode) stringResource(R.string.status_active_pro) else stringResource(R.string.status_active_friendly)
-                } else {
-                    if (isProMode) stringResource(R.string.status_idle_pro) else stringResource(R.string.status_idle_friendly)
-                },
-                color = if (state.isEmitting) accentNeon else textMuted,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.sp,
-                fontFamily = FontFamily.Monospace
-            )
-
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    text = if (state.detectedFrequencyHz > 0) {
-                        if (isProMode) String.format("%.1f", state.detectedFrequencyHz) else stringResource(R.string.freq_max)
-                    } else {
-                        stringResource(R.string.freq_empty)
-                    },
-                    color = textActive,
-                    fontSize = 72.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = (-2).sp
-                )
-
-                if (isProMode) {
-                    Text(
-                        text = stringResource(R.string.freq_unit),
-                        color = textMuted,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Light,
-                        modifier = Modifier.padding(bottom = 12.dp, start = 8.dp)
-                    )
+            Text("AhSilence 2", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("Experimental active noise control", style = MaterialTheme.typography.bodyMedium, color = muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NoiseMode.entries.forEach { mode ->
+                    FilterChip(selected = s.mode == mode, onClick = { vm.setMode(mode) }, label = { Text(mode.label) })
                 }
             }
-        }
-
-        Spacer(modifier = Modifier.height(48.dp))
-
-        // --- MIDDLE SECTION: STUDIO RACK PANELS ---
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Panel 1: Vertical Slider
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .weight(0.35f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(surfaceDark)
-                    .border(1.dp, gridBorder, RoundedCornerShape(16.dp))
-                    .padding(16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = if (isProMode) stringResource(R.string.gain_label_pro) else stringResource(R.string.gain_label_friendly),
-                        color = textMuted,
-                        fontSize = 10.sp,
-                        letterSpacing = 2.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    GainSlider(
-                        amplitudePercentage = state.amplitudePercentage,
-                        onAmplitudeChanged = onAmplitudeChanged,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Hide exact percentage from regular users
-                    Text(
-                        text = if (isProMode) "${state.amplitudePercentage.toInt()}%" else "",
-                        color = textActive,
-                        fontSize = 14.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
-            }
-
-            // Panel 2: Phase Radar Calibrator
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .weight(0.65f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(surfaceDark)
-                    .border(1.dp, gridBorder, RoundedCornerShape(16.dp))
-                    .padding(16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = if (isProMode) stringResource(R.string.phase_label_pro) else stringResource(R.string.phase_label_friendly),
-                            color = textMuted,
-                            fontSize = 10.sp,
-                            letterSpacing = 2.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-
-                        // Hide exact degrees from regular users
-                        Text(
-                            text = if (isProMode) "${state.phaseDegrees.toInt()}°" else "",
-                            color = textActive,
-                            fontSize = 14.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (s.active) "ENGINE RUNNING" else if (s.scanning) "SCANNING" else "ENGINE STOPPED",
+                        color = accent, fontWeight = FontWeight.Bold)
+                    Text(if (target > 0f) number(target) + " Hz" else "No target tone",
+                        style = MaterialTheme.typography.headlineLarge)
+                    Text(s.message)
+                    if (s.scanning) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (!s.permission) Button(onClick = requestPermission, modifier = Modifier.fillMaxWidth()) { Text("Allow microphone") }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.scan() }, enabled = s.permission && !s.active && !s.scanning, modifier = Modifier.weight(1f)) { Text("Rescan") }
+                        Button(onClick = { if (s.active) vm.stop() else vm.start() },
+                            enabled = s.active || (s.permission && !s.scanning && target > 0f),
+                            modifier = Modifier.weight(1f)) { Text(if (s.active) "Stop" else "Start") }
                     }
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    CalibratorRing(
-                        phaseDegrees = state.phaseDegrees,
-                        onPhaseChanged = onPhaseChanged,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Microphone level", style = MaterialTheme.typography.titleMedium)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column { Text("Before", color = muted); Text(s.baseline?.let { number(it.levelDb) } ?: "—", style = MaterialTheme.typography.headlineSmall) }
+                        Column { Text(if (s.active) "Live" else "Last active", color = muted); Text(s.live?.let { number(it.levelDb) } ?: "—", style = MaterialTheme.typography.headlineSmall) }
+                    }
+                    val baseline = s.baseline
+                    val live = s.live
+                    if (baseline != null && live != null) Text("Change: " + signed(live.levelDb - baseline.levelDb) + " dB (mic reading only)")
+                    Text("dBFS, not calibrated sound-pressure dB. A lower reading is not proof that your ears hear less.", style = MaterialTheme.typography.bodySmall, color = muted)
+                    Text("Frequency bands · dBFS", style = MaterialTheme.typography.titleSmall)
+                    val bars = reading?.bands ?: List(7) { -120f }
+                    Row(Modifier.fillMaxWidth().height(105.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Bottom) {
+                        bars.forEach { value ->
+                            Canvas(Modifier.weight(1f).fillMaxHeight()) {
+                                val height = size.height * ((value + 100f) / 100f).coerceIn(0f, 1f)
+                                drawRect(muted.copy(alpha = .16f))
+                                drawRect(accent, topLeft = Offset(0f, size.height - height), size = Size(size.width, height))
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        NoiseAnalyzer.LABELS.forEach { Text(it, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = muted) }
+                    }
+                }
+            }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Cancellation strength · " + s.gain.toInt() + "%", style = MaterialTheme.typography.titleMedium)
+                    Slider(value = s.gain, onValueChange = vm::setGain, valueRange = 0f..100f)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text("Automatic phase"); Text("Adaptive engine; no manual phase trim", style = MaterialTheme.typography.bodySmall, color = muted) }
+                        Switch(checked = s.autoPhase, onCheckedChange = vm::setAutoPhase)
+                    }
+                    if (!s.autoPhase) {
+                        Text("Manual phase · " + s.phase.toInt() + "°")
+                        Slider(value = s.phase, onValueChange = vm::setPhase, valueRange = 0f..360f)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text("Auto rescan while idle"); Text("Refreshes the target while cancellation is off.", style = MaterialTheme.typography.bodySmall, color = muted) }
+                        Switch(checked = s.autoScan, onCheckedChange = vm::setAutoScan)
+                    }
+                }
+            }
+            Text(if (s.mode == NoiseMode.TRAFFIC) "Traffic mode looks for persistent 40–300 Hz rumble. Passing cars and tire hiss may not be cancellable."
+                else "Steady hum mode looks for persistent 40–1000 Hz tones, such as a fan or AC.",
+                style = MaterialTheme.typography.bodyMedium)
+            Text("Use the built-in speaker or a low-latency wired speaker. Start with low system volume. Stop if the sound becomes louder or uncomfortable. Not hearing protection. Stops when you leave the app.", style = MaterialTheme.typography.bodySmall, color = muted)
         }
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        // --- BOTTOM SECTION: POWER TOGGLE ---
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (state.isEmitting) accentNeon.copy(alpha = 0.1f) else Color.Transparent)
-                .border(
-                    BorderStroke(1.dp, if (state.isEmitting) accentNeon else gridBorder),
-                    RoundedCornerShape(8.dp)
-                )
-                .clickable { onTogglePower() },
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = if (state.isEmitting) {
-                    if (isProMode) stringResource(R.string.btn_terminate_pro) else stringResource(R.string.btn_stop_friendly)
-                } else {
-                    if (isProMode) stringResource(R.string.btn_engage_pro) else stringResource(R.string.btn_start_friendly)
-                },
-                color = if (state.isEmitting) accentNeon else textMuted,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 4.sp,
-                fontFamily = FontFamily.Monospace
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
     }
 }
