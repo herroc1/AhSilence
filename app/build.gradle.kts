@@ -81,3 +81,13 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)
 }
+
+// Keep AndroidX Lifecycle compatible with compileSdk 36 and AGP 8.9.2.
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "androidx.lifecycle") {
+            useVersion("2.9.4")
+            because("Lifecycle 2.11 requires API 37 and AGP 9.1")
+        }
+    }
+}
